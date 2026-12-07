@@ -232,6 +232,21 @@
   .golink{font-size:12px;font-weight:600;text-decoration:none;margin-top:5px;display:inline-block;border-bottom:1px solid}
   .vienna .golink{color:var(--v-green);border-color:var(--v-gold-soft)}
   .seoul  .golink{color:var(--s-red);border-color:var(--s-red)}
+  /* mini-mapa inline bajo cada tarjeta (solo el pin del lugar) */
+  .minimap{display:none;height:200px;width:100%;border-radius:12px;overflow:hidden;margin-top:10px}
+  .minimap.open{display:block}
+  .vienna .minimap{border:1px solid var(--v-line)}
+  .seoul  .minimap{border:1px solid var(--s-line)}
+  /* nombre del globo = enlace que abre la ficha bajo el mapa */
+  .pop-name-link{color:inherit;cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+  .vienna .pop-name-link{text-decoration-color:var(--v-gold-soft)}
+  .seoul  .pop-name-link{text-decoration-color:var(--s-red)}
+  /* ficha completa mostrada justo debajo del mapa de arriba */
+  .mapsheet{display:none;margin:12px 0 0}
+  .mapsheet.open{display:block}
+  .mapsheet-head{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;opacity:.6;margin:0 3px 7px}
+  .mapsheet-x{background:none;border:none;font-size:18px;line-height:1;cursor:pointer;color:inherit;opacity:.55;padding:0 2px}
+  .mapsheet-x:hover{opacity:1}
 
   /* ---------- PANEL ---------- */
   .panel{border-radius:16px;padding:18px 20px;margin:8px 0 26px}
@@ -297,7 +312,8 @@
   <div class="wrap">
     <div class="mapwrap">
       <div id="map-vienna" class="map"></div>
-      <div class="map-cap">Cada pin muestra el icono de su categoría. Pin dorado = hotel. Los visitados se vuelven grises con un ✓. Toca un pin para ver detalles y cómo llegar. La luna dorada = luce después de anochecer.</div>
+      <div class="map-cap">Cada pin muestra el icono de su categoría. Pin dorado = hotel. Los visitados se vuelven grises con un ✓. Toca un pin y luego su nombre para ver la ficha completa aquí mismo. La luna dorada = luce después de anochecer.</div>
+      <div class="mapsheet" id="mapsheet-v"></div>
     </div>
 
     <div class="list" id="list-v"></div>
@@ -330,7 +346,8 @@
   <div class="wrap">
     <div class="mapwrap">
       <div id="map-seoul" class="map"></div>
-      <div class="map-cap">Cada pin muestra el icono de su categoría. Pin dorado = hotel. Los visitados se vuelven grises con un ✓. La luna dorada = luce después de anochecer.</div>
+      <div class="map-cap">Cada pin muestra el icono de su categoría. Pin dorado = hotel. Los visitados se vuelven grises con un ✓. Toca un pin y luego su nombre para ver la ficha completa aquí mismo. La luna dorada = luce después de anochecer.</div>
+      <div class="mapsheet" id="mapsheet-s"></div>
     </div>
 
     <div class="list" id="list-s"></div>
@@ -510,6 +527,7 @@
   /* ============ MAPAS ============ */
   var markers = {};                       // id -> {marker, city}
   var maps = {};                          // 'v' | 's' -> instancia Leaflet
+  var TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
   function pinHtml(ico, cls){ return '<div class="pin '+cls+'"><i class="ti '+ico+'"></i></div>'; }
   function pinIcon(p, cityCls, hotelCls){
     var done = visited.has(p.id) && !p.hotel;
@@ -528,8 +546,9 @@
     }
     return { app:null, web:'https://www.google.com/maps/dir/?api=1&destination='+p.lat+','+p.lng };
   }
-  function navAnchor(p, cls){
-    return '<a class="'+cls+'" target="_blank" rel="noopener" href="'+navUrls(p).web+'" onclick="return VS.nav(event,\''+p.id+'\')">Cómo llegar ↗</a>';
+  function navAnchor(p, cls, ctx){
+    var c = ctx || '';
+    return '<a class="'+cls+'" target="_blank" rel="noopener" href="'+navUrls(p).web+'" onclick="return VS.nav(event,\''+p.id+'\',\''+c+'\')">Cómo llegar ↗</a>';
   }
   /* Fuente de imagen: campo img explícito, o por convención img/<id>.jpg.
      Si el archivo no existe (404), onerror colapsa el hueco — sin imagen rota. */
@@ -544,7 +563,7 @@
   }
   function popupHtml(p){
     return popupImg(p)
-         + '<div class="pop-n">'+(p.night?'<i class="ti ti-moon-stars" style="color:#c9a227"></i> ':'')+(p.maybe?'<i class="ti ti-dice-3" style="color:#8f79b5"></i> ':'')+p.n+'</div>'
+         + '<div class="pop-n">'+(p.night?'<i class="ti ti-moon-stars" style="color:#c9a227"></i> ':'')+(p.maybe?'<i class="ti ti-dice-3" style="color:#8f79b5"></i> ':'')+'<a class="pop-name-link" href="#" onclick="return VS.sheet(\''+p.id+'\')">'+p.n+'</a></div>'
          + '<div class="pop-t">'+CAT_NAMES[p.cat]+' · '+p.zone+'</div>'
          + '<div class="pop-d">'+p.time+'</div>'
          + navAnchor(p,'pop-link');
@@ -611,22 +630,24 @@
     if(!passesDist(p, st)) return false;
     return true;
   }
-  function cardHtml(p){
+  function cardHtml(p, ctx){
+    ctx = ctx || 'list';
     var done = visited.has(p.id);
     var dm = distById[p.id];
     var distLead = (dm!=null) ? '<b class="distlead"><i class="ti ti-map-pin"></i> A '+fmtDist(dm)+' de ti.</b> ' : '';
-    return '<div class="card'+(done?' done':'')+'" id="card-'+p.id+'">'
+    return '<div class="card'+(done?' done':'')+'" id="card-'+ctx+'-'+p.id+'">'
       + '<button class="chk" aria-label="Marcar visitado" onclick="VS.toggle(\''+p.id+'\')">✓</button>'
       + '<div class="body">'
       +   thumbHtml(p)
       +   '<div class="line1"><span class="caticon"><i class="ti '+CAT_ICONS[p.cat]+'"></i></span>'
-      +   '<button class="nm nm-link" onclick="VS.focus(\''+p.id+'\')">'+p.n+'<i class="ti ti-map-pin nm-pin"></i></button>'
+      +   '<button class="nm nm-link" onclick="VS.mini(\''+ctx+'\',\''+p.id+'\')">'+p.n+'<i class="ti ti-map-pin nm-pin"></i></button>'
       +   (p.night?'<span class="nightchip"><i class="ti ti-moon-stars"></i>anochecer</span>':'')
       +   (p.maybe?'<span class="maybechip"><i class="ti ti-dice-3"></i>comodín</span>':'')
       +   '<span class="chip">'+CAT_NAMES[p.cat]+'</span><span class="zonechip">'+p.zone+'</span></div>'
       +   '<div class="when">'+p.time+'</div>'
       +   '<div class="desc">'+distLead+p.d+'</div>'
-      +   navAnchor(p,'golink')
+      +   navAnchor(p,'golink',ctx)
+      +   '<div class="minimap" id="mini-'+ctx+'-'+p.id+'"></div>'
       + '</div></div>';
   }
   /* Haversine — distancia en metros entre dos {lat,lng} */
@@ -678,7 +699,7 @@
       var hint = userPos ? '' : '<div class="grp-note">Pulsa «Recalcular distancias» en Filtros para ordenar por cercanía.</div>';
       html = '<div class="grp"><div class="grp-head"><h3>Más cercanos primero</h3>'
            + '<span class="gcount">'+arr.length+' lugares</span></div>'
-           + hint + arr.map(function(p){return cardHtml(p)}).join('') + '</div>';
+           + hint + arr.map(function(p){return cardHtml(p,'list')}).join('') + '</div>';
       if(!arr.length) html = '<div class="grp"><div class="grp-head"><h3>Sin resultados</h3></div></div>';
     } else {
       groupsFor(cityKey).forEach(function(g){
@@ -688,10 +709,12 @@
         var donen = inGroup.filter(function(p){return visited.has(p.id)}).length;
         html += '<div class="grp"><div class="grp-head"><h3>'+g.name+'</h3>'
               + '<span class="gcount">'+donen+' de '+inGroup.length+' visitados</span></div>'
-              + items.map(function(p){return cardHtml(p)}).join('') + '</div>';
+              + items.map(function(p){return cardHtml(p,'list')}).join('') + '</div>';
       });
     }
-    document.getElementById(st.listEl).innerHTML = html;
+    var listEl = document.getElementById(st.listEl);
+    clearMinis(listEl);
+    listEl.innerHTML = html;
 
     var all = st.data.places.filter(function(p){return !p.hotel && passesStructural(p,st)});
     var d = all.filter(function(p){return visited.has(p.id)}).length;
@@ -713,19 +736,55 @@
   }
 
   /* ============ INTERACCIÓN ============ */
+  /* Destruye las instancias Leaflet de los mini-mapas de un contenedor antes de
+     reescribir su HTML, para no dejar mapas huérfanos colgando en memoria. */
+  function clearMinis(container){
+    if(!container) return;
+    container.querySelectorAll('.minimap').forEach(function(el){
+      if(el._map){ el._map.remove(); el._map = null; }
+    });
+  }
+  /* Abre (o alterna) el mini-mapa de una tarjeta: un solo pin, el del lugar.
+     El mapa Leaflet se crea perezosamente la primera vez. */
+  function openMini(ctx, id, toggle){
+    var mk = markers[id]; if(!mk) return;
+    var el = document.getElementById('mini-'+ctx+'-'+id); if(!el) return;
+    if(toggle && el.classList.contains('open')){ el.classList.remove('open'); return; }
+    el.classList.add('open');
+    if(!el._map){
+      var mm = L.map(el,{scrollWheelZoom:false, attributionControl:false});
+      L.tileLayer(TILES,{maxZoom:19,subdomains:'abc'}).addTo(mm);
+      L.marker([mk.p.lat,mk.p.lng],{icon:pinIcon(mk.p, mk.cityCls, mk.hotelCls)}).addTo(mm).bindPopup(popupHtml(mk.p));
+      el._map = mm;
+    }
+    var m2 = el._map;
+    setTimeout(function(){
+      m2.invalidateSize();
+      m2.setView([mk.p.lat, mk.p.lng], 16);
+      el.scrollIntoView({block:'nearest'});        /* solo si hace falta; sin saltar arriba */
+    }, 40);
+  }
   window.VS = {
-    focus: function(id){
-      var mk = markers[id]; if(!mk) return;
+    mini: function(ctx, id){ openMini(ctx, id, true); },
+    /* Pinta la ficha completa del lugar justo debajo del mapa de arriba. */
+    sheet: function(id){
+      var mk = markers[id]; if(!mk) return false;
       var key = id.charAt(0)==='v' ? 'v' : 's';
-      showCity(key);                              /* asegura que la ciudad del pin está visible */
-      var map = maps[key];
-      var elId = key==='v' ? 'map-vienna' : 'map-seoul';
-      document.getElementById(elId).scrollIntoView({behavior:'smooth',block:'start'});
-      /* centrar en el pin (acercando si estamos alejados) y abrir su popup */
-      map.setView([mk.p.lat, mk.p.lng], Math.max(map.getZoom(), 15), {animate:true});
-      mk.marker.openPopup();
+      var host = document.getElementById('mapsheet-'+key); if(!host) return false;
+      clearMinis(host);
+      host.innerHTML = '<div class="mapsheet-head"><span>Ficha del lugar</span>'
+        + '<button class="mapsheet-x" aria-label="Cerrar" onclick="VS.closeSheet(\''+key+'\')">✕</button></div>'
+        + cardHtml(mk.p,'sheet');
+      host.classList.add('open');
+      setTimeout(function(){ host.scrollIntoView({block:'nearest'}); }, 20);
+      return false;
     },
-    nav: function(ev, id){
+    closeSheet: function(key){
+      var host = document.getElementById('mapsheet-'+key); if(!host) return;
+      clearMinis(host); host.innerHTML=''; host.classList.remove('open');
+    },
+    nav: function(ev, id, ctx){
+      if(ctx){ openMini(ctx, id, false); }        /* revela el mini-mapa bajo el botón */
       var mk = markers[id]; if(!mk) return true;
       var u = navUrls(mk.p);
       if(!u.app) return true;                    /* Viena: seguir el href normal (Google) */
